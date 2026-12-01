@@ -13,10 +13,21 @@ def retrieve(snapshot, request):
     return query(snapshot.index, snapshot.rows, request)
 
 
+def retrieve_with_report(snapshot, request):
+    if not snapshot.rows:
+        return [], {'ranked_candidates': 0, 'truncation_pool': 0,
+                    'returned_candidates': 0, 'constraints': {'active': False},
+                    'denied': {}, 'denial_by_key': {}}
+    report = {}
+    results = query(snapshot.index, snapshot.rows, request, report)
+    return results, report
+
+
 def inspect_query(snapshot, request):
     from .contracts import term_evidence
-    results = retrieve(snapshot, request)
-    return results, {'methods': term_evidence(results), 'catalog_generation': snapshot.version, **candidate_groups(results)}
+    results, filter_report = retrieve_with_report(snapshot, request)
+    return results, {'methods': term_evidence(results), 'catalog_generation': snapshot.version,
+                     'constraint_filter': filter_report, **candidate_groups(results)}
 
 
 def candidate_groups(results):

@@ -99,6 +99,72 @@ class Read:
         return {identifier(key,'dimension'):text(value,'label') for key,value in self.attributes('facets',max_labels).items()}
 
 
+#: 筛选条件键（含规范键与常见别名）-> 规范 facet 键。筛选条件是硬约束，
+#: 不参与类目通道打分（见 renewal_recall.filters）。Request.parse 会把
+#: 顶层的这些键归一进 ``facets``，与直接放在 facets 里的请求走同一条链路。
+CONSTRAINT_FACET_ALIASES = {
+    # 起送日 / 配送计划
+    'delivery_from': 'delivery_from',
+    'delivery_day': 'delivery_from',
+    'delivery_date': 'delivery_from',
+    'delivery_start': 'delivery_from',
+    'start_day': 'delivery_from',
+    'ship_day': 'delivery_from',
+    'earliest_delivery': 'delivery_from',
+    '起送日': 'delivery_from',
+    # 预算（与 attributes.price_cents 同量纲）
+    'budget': 'budget',
+    'budget_cents': 'budget',
+    'budget_max': 'budget',
+    'budget_cap': 'budget',
+    'budget_limit': 'budget',
+    'max_price_cents': 'budget',
+    'price_limit': 'budget',
+    '预算': 'budget',
+    # 账号类型
+    'account_type': 'account_type',
+    'account_kind': 'account_type',
+    'member_type': 'account_type',
+    'account': 'account_type',
+    '账号类型': 'account_type',
+    # 忌口食材
+    'avoid_tags': 'avoid_tags',
+    'avoid_ingredients': 'avoid_tags',
+    'avoid_ingredient': 'avoid_tags',
+    'ingredient_avoid': 'avoid_tags',
+    'exclude_ingredients': 'avoid_tags',
+    'forbidden_ingredients': 'avoid_tags',
+    '忌口': 'avoid_tags',
+    '忌口食材': 'avoid_tags',
+    # 组件避选
+    'avoid': 'avoid',
+    'avoid_components': 'avoid',
+    'avoid_parts': 'avoid',
+    'excluded_components': 'avoid',
+    'exclude_components': 'avoid',
+    'component_avoid': 'avoid',
+    '组件避选': 'avoid',
+    # 组件类型标签（由 box_composition 按 kind_labels 裁决）
+    'label': 'label',
+}
+
+#: 向后兼容的旧名称。
+TOP_LEVEL_CONSTRAINT_FACETS = CONSTRAINT_FACET_ALIASES
+
+
+def facet_filter_text(value):
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if isinstance(value, (int, float)) and math.isfinite(value):
+        return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+    if isinstance(value, (list, tuple)):
+        parts = [facet_filter_text(item) for item in value]
+        return ','.join(part for part in parts if part)
+    return ''
+
+
 @dataclass(frozen=True)
 class Request:
     query: str
@@ -116,9 +182,15 @@ class Request:
     def parse(cls, raw):
         body = Read(raw,'query payload')
         identity = body.restricted('request_id') if 'request_id' in body.document else ''
+        facets = body.facets(16)
+        for source, target in TOP_LEVEL_CONSTRAINT_FACETS.items():
+            if source in body.document and target not in facets:
+                rendered = facet_filter_text(body.document[source])
+                if rendered:
+                    facets[target] = text(rendered, source, 256)
         return cls(query=body.field('query','',text,512,blank=True),at=body.field('at',None,integer),
                    region=body.restricted('region','central'),actor=body.restricted('actor','desk'),
-                   roles=body.field('roles',[],strings,16),facets=body.facets(16), request_id=identity,
+                   roles=body.field('roles',[],strings,16),facets=facets, request_id=identity,
                    limit=body.field('limit',5,integer,1,30),follow_up=body.field('follow_up','',text,256,blank=True),
                    cursor=body.field('cursor','',text,600,blank=True))
 

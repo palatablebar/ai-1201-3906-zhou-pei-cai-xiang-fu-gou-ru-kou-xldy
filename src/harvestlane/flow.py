@@ -27,6 +27,10 @@ def evaluate(envelope, query, recorder):
     cohort, hits, bands = distribution(envelope,query,matches,telemetry)
     candidates, warnings = assess(visibility,query,hits,cohort)
     combined = restrictions | {code:warnings[code]+restrictions.get(code,0) for code in warnings}
+    # 召回约束层在融合后独立剔除的条目（预算/账号/忌口等）也要进入过滤回执，
+    # 与 M4/M7 的拒绝计数合并；同一候选不会在两层重复计数。
+    for code, count in retrieval.get('constraint_filter', {}).get('denied', {}).items():
+        combined[code] = combined.get(code, 0) + count
     response = choose_with_metrics(envelope,query,cohort,candidates)
     return response | {'filtered':combined,'signals':asdict(bands),'recalled':retrieval['methods'] and len(matches) or 0,
                        'observation_window':window,'search':retrieval,'route':cohort.lane,'experiment':cohort.experiment,'bucket':cohort.bucket,

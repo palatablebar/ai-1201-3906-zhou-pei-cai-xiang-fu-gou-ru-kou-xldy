@@ -4,6 +4,7 @@ import re
 
 from ..model import Candidate
 from .contracts import normalized
+from .filters import Constraints, apply_constraints, scoring_facet_terms
 
 
 def grams(value):
@@ -71,11 +72,13 @@ def fuse(routes, damping=20):
     return scores, contributions
 
 
-def query(index, rows, request):
+def query(index, rows, request, report=None):
     query_text = normalized(request.query)
     keyword = index['aliases'].get(query_text, query_text)
     probe = grams(keyword)
-    declared = {normalized(value) for value in request.facets.values()}
+    # 只有类目佐证维度参与 facet 通道打分；起送日/预算/账号类型/忌口/避选
+    # 等筛选条件留在约束层，避免稀释类目分并扰动 RRF 融合排位。
+    declared = scoring_facet_terms(request)
     if not probe and not declared:
         return []
     routes = {'title': {}, 'tag': {}, 'facet': {}}
@@ -87,5 +90,19 @@ def query(index, rows, request):
                 routes[channel][key] = vote
     votes, detail = fuse(routes)
     ceiling = len(routes) / 21
-    keys = sorted(votes, key=lambda key: (-votes[key], key))[:index['cutoff']*3]
+    ranked = sorted(votes, key=lambda key: (-votes[key], key))
+    # 截断池先按融合序确定；筛选只在池内做顺序保持的剔除，
+    # 不重排、不重算分数，因此未受限菜箱的类目分与排位保持不变。
+    pool = ranked[:index['cutoff']*3]
+    constraints = Constraints.from_request(request)
+    keys, denied, denial_by_key = apply_constraints(pool, rows, constraints)
+    if report is not None:
+        report.update({
+            'ranked_candidates': len(ranked),
+            'truncation_pool': len(pool),
+            'returned_candidates': len(keys),
+            'constraints': constraints.describe(),
+            'denied': denied,
+            'denial_by_key': denial_by_key,
+        })
     return finish_fusion(keys, rows, votes, detail, routes, ceiling)
